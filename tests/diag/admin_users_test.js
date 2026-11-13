@@ -69,7 +69,46 @@ const ok = (name, cond, extra) => {
   const empty = await page.evaluate(() => YRB_ADMIN_CONSOLE.usersPreview([]));
   ok("④ 空名单有兜底文案", /还没有注册家长/.test(empty));
 
-  ok("⑤ 无页面异常", errs.length === 0, errs.slice(0, 3).join(" | "));
+  /* ⑤ 搜索过滤：挂到真实 DOM 上，按用户名筛（2026-11-13 新增，站长接电话时定位用）
+     注意：上一步 usersPreview([]) 把 AD.users 清空了，这里必须重新灌数据再挂 */
+  const html2 = await page.evaluate((l) => YRB_ADMIN_CONSOLE.usersPreview(l), list);
+  await page.evaluate((html) => {
+    /* 后台没真正打开时 #adBody 还不存在：造一个容器挂上，够验证搜索与按钮交互 */
+    let body = document.querySelector("#adBody");
+    if (!body) { body = document.createElement("div"); body.id = "adBody"; document.body.appendChild(body); }
+    body.innerHTML = html;
+  }, html2);
+  await page.fill("#adUserQ", "乐乐").catch(() => {});
+  await page.waitForTimeout(250);
+  const filtered = await page.evaluate(() => {
+    const t = (document.querySelector("#adUserList") || {}).textContent || "";
+    return { has: /乐乐爸爸/.test(t), miss: !/小明妈妈/.test(t), n: (document.querySelectorAll("#adUserList .ad-item") || []).length };
+  });
+  ok("⑤ 搜索「乐乐」只剩一条", filtered.has && filtered.miss && filtered.n === 1, filtered);
+
+  await page.fill("#adUserQ", "");
+  await page.waitForTimeout(250);
+  const restored = await page.evaluate(() => (document.querySelectorAll("#adUserList .ad-item") || []).length);
+  ok("⑤ 清空搜索恢复全部 3 条", restored === 3, restored);
+
+  /* ⑥ 就地重置：按钮带用户名，点开后弹窗已预填 */
+  const btn = await page.evaluate(() => {
+    const b = document.querySelector('#adUserList [data-ad="resetuser"]');
+    return b ? { n: b.dataset.n, txt: b.textContent.trim() } : null;
+  });
+  ok("⑥ 每行有「🔑 重置密码」按钮并带用户名", !!btn && btn.txt.includes("重置密码") && ["小明妈妈", "乐乐爸爸", "旧账号"].includes(btn.n), btn);
+
+  const prefill = await page.evaluate(async () => {
+    const b = document.querySelector('#adUserList [data-ad="resetuser"]');
+    if (b) b.click();
+    await new Promise(r => setTimeout(r, 500));
+    const inp = document.querySelector("#ruName");
+    return inp ? inp.value : null;
+  });
+  ok("⑥ 点击后重置弹窗已预填该用户名", !!prefill && ["小明妈妈", "乐乐爸爸", "旧账号"].includes(prefill), prefill);
+  await page.evaluate(() => { try { closeModal(); } catch (e) {} });
+
+  ok("⑦ 无页面异常", errs.length === 0, errs.slice(0, 3).join(" | "));
 
   console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
   await browser.close();

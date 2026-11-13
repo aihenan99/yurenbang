@@ -60,7 +60,7 @@ function ensureShell() {
 }
 
 /* ---------- 管理后台：数据 ---------- */
-let AD = { posts: [], comments: [], tutors: [], teachers: [], teachersErr: "", cases: [], reports: [], reportsErr: "", users: [], usersErr: "", qrRow: null, licRows: {}, chipsRow: null, chipDraft: null, tab: "content", loading: false, deep: null, deepBusy: false, errs: null };
+let AD = { posts: [], comments: [], tutors: [], teachers: [], teachersErr: "", cases: [], reports: [], reportsErr: "", users: [], usersErr: "", userQ: "", qrRow: null, licRows: {}, chipsRow: null, chipDraft: null, tab: "content", loading: false, deep: null, deepBusy: false, errs: null };
 async function fetchAll() {
   const c = db(); if (!c) throw new Error("云服务未就绪");
   const [p, cm, tj, tt, st, ls, cs, rp, us] = await Promise.all([
@@ -151,21 +151,32 @@ function usersTabHTML() {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const t0 = today.getTime(), weekAgo = t0 - 6 * 86400000;
   const cnt = (from) => rows.filter(x => x.created_at && new Date(x.created_at).getTime() >= from).length;
-  const item = (x) => `<div class="ad-item">
-      <div class="ad-t">👤 ${esc(x.user_name || "（未设置用户名）")}</div>
-      <div class="ad-meta"><span>🕘 注册于 ${relTime(x.created_at)}</span>
-      <span>${(x.created_at || "").slice(0, 10)}</span></div>
-    </div>`;
   return `
     <div class="ad-cards">
       <div class="ad-card"><b>${rows.length}</b><span>注册家长总数</span></div>
       <div class="ad-card"><b>+${cnt(t0)}</b><span>今日新增</span></div>
       <div class="ad-card"><b>+${cnt(weekAgo)}</b><span>近 7 日新增</span></div>
     </div>
-    <div class="ad-sec">👥 注册家长名单 <span class="n">${rows.length}</span></div>
-    ${rows.map(item).join("") || `<div class="ad-empty">还没有注册家长</div>`}
-    <div class="ad-note">说明：这里只是注册名单（用户名 + 注册时间），不含手机号与密码；家长忘记密码可自己在登录页「忘记密码」里答密保找回，实在不行再用「🔑 重置家长密码」。<br>
+    <div class="ad-sec">👥 注册家长名单 <span class="n" id="adUserN">${rows.length}</span></div>
+    <div class="lg-field" style="margin:0 0 10px">
+      <input id="adUserQ" maxlength="20" placeholder="按用户名搜索（家长报不出名字时可翻名单）" aria-label="搜索家长用户名" value="${esc(AD.userQ || "")}">
+    </div>
+    <div id="adUserList">${userListHTML()}</div>
+    <div class="ad-note">说明：这里只是注册名单（用户名 + 注册时间），不含手机号与密码。家长忘记密码时：① 让他自己在登录页「忘记密码」答密保找回；② 答不上来的，点这一行「🔑 重置密码」设个临时密码，用微信或电话告诉他。<br>
       名单按注册时间倒序，最多显示最近 500 位。</div>`;
+}
+/* 搜索过滤只重画名单（不整页重渲染，输入不丢焦点） */
+function userListHTML() {
+  const q = String(AD.userQ || "").trim().toLowerCase();
+  const all = AD.users || [];
+  const rows = q ? all.filter(x => String(x.user_name || "").toLowerCase().includes(q)) : all;
+  if (!rows.length) return `<div class="ad-empty">${q ? "没有匹配的家长，换个字试试" : "还没有注册家长"}</div>`;
+  return rows.map(x => `<div class="ad-item">
+      <div class="ad-t">👤 ${esc(x.user_name || "（未设置用户名）")}</div>
+      <div class="ad-meta"><span>🕘 注册于 ${relTime(x.created_at)}</span>
+      <span>${(x.created_at || "").slice(0, 10)}</span></div>
+      ${x.user_name ? `<button class="ad-act" data-ad="resetuser" data-n="${esc(x.user_name)}">🔑 重置密码</button>` : ""}
+    </div>`).join("");
 }
 
 /* ---------- 举报处理页签（2026-10-28）：原前端只弹窗不落库，此页是真正的受理端 ---------- */
@@ -1063,13 +1074,13 @@ function adRpc(fn, args) {
   if (!c || !c.rpc) return Promise.resolve({ error: { message: "云服务未就绪" } });
   return c.rpc(fn, args).catch(e => ({ error: e }));
 }
-function openResetUser() {
+function openResetUser(prefillName) {
   if (typeof window.modal !== "function") { toast && toast("界面未就绪，请刷新页面再试"); return; }
   window.modal(`<div class="md-title">重置家长密码</div>
     <div style="font-size:13px;color:var(--muted);margin:-4px 0 10px">
       家长忘记密码时用：输入他的登录用户名，设一个新密码，再微信或电话告诉他。</div>
     <div class="lg-label">家长的登录用户名</div>
-    <div class="lg-field"><input id="ruName" maxlength="20" placeholder="例如 小明妈妈" aria-label="家长用户名"></div>
+    <div class="lg-field"><input id="ruName" maxlength="20" placeholder="例如 小明妈妈" value="${esc(prefillName || "")}" aria-label="家长用户名"></div>
     <div class="lg-label">新密码（至少 6 位）</div>
     <div class="lg-field"><input id="ruPwd" maxlength="32" placeholder="临时密码" aria-label="新密码"></div>
     <div class="lg-err" id="ruErr"></div>
@@ -1139,6 +1150,9 @@ function closeAdmin() {
 /* ---------- 操作 ---------- */
 async function act(el) {
   const id = el.dataset.id, op = el.dataset.ad;
+  /* 注册家长名单里就地重置密码（2026-11-13）：家长报不出用户名时，
+     站长先搜索定位，再一键带入重置弹窗，少一步手打 */
+  if (op === "resetuser") { openResetUser(el.dataset.n || ""); return; }
   const c = db(); if (!c) return;
   if (op === "toggle") {
     const v = el.dataset.v === "1";
@@ -1391,6 +1405,13 @@ async function licClear(key) {
 }
 
 /* ---------- 事件 ---------- */
+/* 注册家长搜索：只重画名单区，不整页渲染（否则输入框失焦、长辈打字会被打断） */
+document.addEventListener("input", e => {
+  if (!e.target || e.target.id !== "adUserQ") return;
+  AD.userQ = e.target.value;
+  const list = $("#adUserList");
+  if (list) list.innerHTML = userListHTML();
+});
 /* 只管后台自己的元素：分享层与「我的」页入口的点击在 share.js。 */
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-ad]");
