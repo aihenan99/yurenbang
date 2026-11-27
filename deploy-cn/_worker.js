@@ -16,7 +16,7 @@
  */
 const UPSTREAM = "https://yurenbang.app.workbuddy.host";
 const PREFIX = "/yrbapi";
-const BUILD_TAG = "20261118200830-build";
+const BUILD_TAG = "20261127144153-build";
 
 /* ============================================================
    /sbapi —— 自建 Supabase 同源代理（2026-11-01 迁移第一步）
@@ -474,6 +474,35 @@ export default {
         if (!rateLimit(ip + "|img", 600, 60000)) return tooMany(url, "请求太频繁，请稍后再试");
       } else if (!rateLimit(ip + "|sb", 120, 60000)) return tooMany(url, "请求太频繁，请稍后再试");
       if (!sameOriginOk(request, url)) return forbiddenOrigin(url);
+
+      /* 2026-11-27 境内轻量云退役补偿：匿名公开读边缘缓存。
+         等价搬运 deploy-tencent/nginx/yrb-site.conf 的 proxy_cache 规则
+         （原配置随服务器 12-04 到期退役，规则如下）：
+         · 只缓存匿名身份——Authorization 为 Bearer sb_publishable_ 开头
+           （supabase-js 匿名请求的常态）；登录用户是真 JWT，数据随人而定且
+           变化快，一律回源绝不缓存——这是防串号的硬边界，不是性能取舍
+         · 只缓存三张公开表的 GET：yb_posts / yb_cases / yb_settings
+         · TTL 60s（对齐 proxy_cache_valid 200 60s）；仅 200 入缓存；
+           剥 Set-Cookie（上游每次都带 __cf_bm，不剥则永不命中——nginx 同坑实测）
+         · 命中打 x-yrb-cache: hit / 未命中 miss，线上巡检看这个头核对 */
+      const anonAuth = request.headers.get("authorization") || "";
+      const anonKey = request.method === "GET" &&
+        /^\/rest\/v1\/yb_(posts|cases|settings)/.test(url.pathname.slice(SB_PREFIX.length)) &&
+        /^Bearer sb_publishable_/i.test(anonAuth) &&
+        typeof caches !== "undefined" && caches.default
+        ? new Request(url.origin + url.pathname + url.search, { method: "GET" }) : null;
+      if (anonKey) {
+        try {
+          const hit = await caches.default.match(anonKey);
+          if (hit) {
+            const h2 = new Headers(hit.headers);
+            h2.set("x-yrb-cache", "hit");
+            h2.set("x-yrb-proxy", "sb1");
+            return new Response(hit.body, { status: hit.status, statusText: hit.statusText, headers: h2 });
+          }
+        } catch (e) {}
+      }
+
       const sub = url.pathname.slice(SB_PREFIX.length) || "/";
       const target = SB_UPSTREAM + sub + url.search;
 
@@ -517,6 +546,18 @@ export default {
             if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(put); else await put;
             return new Response(toClient, { status: resp.status, statusText: resp.statusText, headers: secure(out) });
           }
+        }
+        /* 匿名公开读缓存写入（见上）：仅 200 入缓存，剥掉挡缓存的头 */
+        if (anonKey && resp.status === 200) {
+          out.delete("set-cookie");
+          out.delete("vary");
+          out.set("cache-control", "public, max-age=60");
+          const h3 = new Headers(out);
+          h3.set("x-yrb-cache", "miss");
+          const [toClient, toCache] = resp.body.tee();
+          const put = caches.default.put(anonKey, new Response(toCache, { status: resp.status, statusText: resp.statusText, headers: h3 }));
+          if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(put); else await put;
+          return new Response(toClient, { status: resp.status, statusText: resp.statusText, headers: secure(h3) });
         }
         return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers: secure(out) });
       } catch (err) {
