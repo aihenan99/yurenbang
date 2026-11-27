@@ -359,6 +359,12 @@ function ensureShell(){
         <div class="lg-label">密码</div>
         <div class="lg-field"><input id="lgPwd2" type="password" maxlength="32" placeholder="请输入密码" aria-label="登录密码">
           <button class="lg-eye" id="lgPwdEye2" type="button">显示</button></div>
+        <!-- 仅注册模式显示：确认密码（2026-11-27 长辈打错一个字就会"注册成功但永远登不上"） -->
+        <div id="lgPwdCkWrap" style="display:none">
+          <div class="lg-label">再输一次密码</div>
+          <div class="lg-field"><input id="lgPwdCk" type="password" maxlength="32" placeholder="和上面填一模一样的密码" aria-label="重复登录密码">
+            <button class="lg-eye" id="lgPwdEye3" type="button">显示</button></div>
+        </div>
         <div class="lg-pwdx"><a id="lgToSms">忘记密码</a><a id="lgToReg">还没有账号？点这里注册</a></div>
       </div>
       <!-- 明示同意（未勾选不下发验证码、不能登录） -->
@@ -449,7 +455,7 @@ function ensureShell(){
      把「注册新账号」做成登录按钮下方的大按钮（ghost 款），一点切注册模式 */
   $("#lgGoReg").addEventListener("click",()=>setRegMode(!pwdRegMode));
   /* 密码明文切换 */
-  [["lgPwdEye","lgPwd"],["lgPwdEye2","lgPwd2"]].forEach(([b,i])=>{
+  [["lgPwdEye","lgPwd"],["lgPwdEye2","lgPwd2"],["lgPwdEye3","lgPwdCk"]].forEach(([b,i])=>{
     const btn=$( "#"+b),inp=$("#"+i);
     if(btn&&inp)btn.addEventListener("click",()=>{
       const show=inp.type==="password";
@@ -465,8 +471,13 @@ function ensureShell(){
   });
   $("#lgUser").addEventListener("blur",checkUserName);
   $("#lgUser").addEventListener("input",()=>{const e=$("#lgUserErr");if(e)e.textContent="";});
-  $("#lgAcct").addEventListener("input",()=>{$("#lgErr").textContent="";});
+  $("#lgAcct").addEventListener("input",()=>{$("#lgErr").textContent="";regCheckAvail();});
   $("#lgPwd2").addEventListener("input",()=>{$("#lgErr").textContent="";});
+  /* 回车直接提交（2026-11-27：长辈填完框找按钮费劲） */
+  [["lgAcct"],["lgPwd2"],["lgPwdCk"]].forEach(([i])=>{
+    const inp=$("#"+i);
+    if(inp)inp.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();submitPwdLoginV2();}});
+  });
   $("#lgX").addEventListener("click",()=>closeLogin(false));
   $("#loginMask").addEventListener("click",()=>closeLogin(false));
   const ux=$("#upX");
@@ -2036,6 +2047,44 @@ function setRegMode(on){
   if(g)g.textContent=on?"已有账号？去登录":"注册新账号";
   if(e)e.textContent="";
   if(!on){const p=$("#lgPwd2");if(p)p.type="password";}
+  /* 确认密码框只在注册模式出现；切走时清空，避免残留值影响下次登录 */
+  const cw=$("#lgPwdCkWrap"),ck=$("#lgPwdCk");
+  if(cw)cw.style.display=on?"":"none";
+  if(ck&&!on)ck.value="";
+  if(typeof regCheckAvail==="function")regCheckAvail();
+}
+/* 注册模式实时查重（2026-11-27）：
+   yb_profiles 全员可读（RLS yb_profiles_select_nick），注册前就能发现重名，
+   不用等到最后 signUp 才报错。查重键是 user_name（小写归一），所以
+   「ABC」和「abc」是同一个账号——输入含大写时顺带提示一句。 */
+let regAvailTimer=null,regAvailSeq=0;
+function regCheckAvail(){
+  clearTimeout(regAvailTimer);
+  const inp=$("#lgAcct"),hint=$("#lgHint"),errE=$("#lgErr");
+  if(!inp||!pwdRegMode){if(hint&&!loadOtp()){hint.style.display="none";hint.textContent="";}return;}
+  const show=t=>{if(hint){hint.style.display=t?"block":"none";hint.textContent=t||"";}};
+  const v=inp.value.trim();
+  if(!v){show("");return;}
+  const bad=regNameOK(v);
+  if(bad){if(errE)errE.textContent=bad;show("");return;}
+  /* 大写会被归一成小写存库：提前说清楚，免得"我明明注册的是 ABC" */
+  const caseTip=/[A-Z]/.test(v)?"（登录不区分大小写，会按小写保存）":"";
+  const seq=++regAvailSeq;
+  regAvailTimer=setTimeout(async()=>{
+    try{
+      const c=await waitCloud(8000);
+      if(!c||seq!==regAvailSeq)return;
+      const r=await Promise.race([
+        c.database.from("yb_profiles").select("user_name").eq("user_name",v.toLowerCase()).limit(1),
+        new Promise(res=>setTimeout(()=>res(null),2500))
+      ]);
+      if(seq!==regAvailSeq)return;                    /* 输入又变了，丢弃过期结果 */
+      const hit=r&&r.data&&r.data.length>0;
+      if(!r){show("");return;}                        /* 弱网查不动：静默放弃，交给 signUp 兜底 */
+      if(hit){show("");if(errE)errE.textContent="这个用户名已有人用了，换一个试试";}
+      else show("✓ 这个用户名可以用"+caseTip);
+    }catch(e){}
+  },600);
 }
 async function submitPwdLoginV2(){
   ensureShell();
@@ -2054,6 +2103,10 @@ async function submitPwdLoginV2(){
       const bad=regNameOK(acct);
       if(bad){errE.textContent=bad;return;}
       if(pwd.length<6){errE.textContent="密码至少 6 位";return;}
+      /* 两次密码必须一致（确认框仅注册模式出现） */
+      const pwdCk=(($("#lgPwdCk")||{}).value||"");
+      if(!pwdCk){errE.textContent="请再输入一次密码（和上面一样）";return;}
+      if(pwdCk!==pwd){errE.textContent="两次输入的密码不一致，请检查";return;}
       const su=await withTimeout(cloud.auth.signUp({username:acct,password:pwd,nick:acct}),20000,"注册");
       if(su&&su.error){
         const m=String(su.error.message||"");
