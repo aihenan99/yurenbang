@@ -76,10 +76,13 @@ function ck(name, cond, info) {
   /* 2. 资源完整性 */
   ck("本地资源无 404", missing.length === 0, missing.slice(0, 4).join(", "));
 
-  /* 2b. 按需层确实不在首屏（2026-11-05）——它若又回到首屏，等于按需白做 */
-  const s2b = await p.evaluate(() => ({ ppt: !!window.YRB_PPT, adm: !!window.YRB_ADMIN_CONSOLE }));
+  /* 2b. 按需层确实不在首屏——它们若又回到首屏，等于按需白做 */
+  const s2b = await p.evaluate(() => ({
+    ppt: !!window.YRB_PPT, adm: !!window.YRB_ADMIN_CONSOLE, lic: !!window.YRB_LICENSE
+  }));
   ck("pptview 未进首屏包（按需加载生效）", s2b.ppt === false, "YRB_PPT=" + s2b.ppt);
   ck("admin 未进首屏包（点入口才加载）", s2b.adm === false, "YRB_ADMIN_CONSOLE=" + s2b.adm);
+  ck("license 未进首屏包（2026-11-27 按需）", s2b.lic === false, "YRB_LICENSE=" + s2b.lic);
 
   /* 3. 一次加载成功，无需自愈 */
   ck("未触发自愈补载", s1.heal === 0, "data-heal 脚本 " + s1.heal + " 个");

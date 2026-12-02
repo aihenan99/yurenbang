@@ -97,7 +97,9 @@
       probe: function () { return !!window.YRB_ADMINGUARD; } },
     { id: "gate", file: "assets/gate.js", flag: "YRB_GATE", severity: "major",
       probe: function () { return !!window.YRB_GATE; } },
-    { id: "license", file: "assets/license.js", flag: "YRB_LICENSE", severity: "minor",
+    /* 资质证照/用户协议（2026-11-27 按需）：低频入口，靠 lazy.js 入口代理守着
+       #spLic/#spAgr，第一次点击才下载。没点过缺席正常，标 lazy:true 免得被误判补载。 */
+    { id: "license", file: "assets/license.js", flag: "YRB_LICENSE", severity: "minor", lazy: true,
       probe: function () { return !!window.YRB_LICENSE; } },
     { id: "profile", file: "assets/profile.js", flag: "YRB_PROFILE", severity: "minor",
       probe: function () { return !!window.YRB_PROFILE; } },

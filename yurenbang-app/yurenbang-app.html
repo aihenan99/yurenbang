@@ -423,8 +423,9 @@ if ("serviceWorker" in navigator) {
 <script src="assets/adminguard.js"></script>
 <!-- 访问门槛层：浏览免费 · 发布求助与帮忙回应需先登录（纯事件委托，不改动上层结构） -->
 <script src="assets/gate.js"></script>
-<!-- 证照公示层：设置 →「资质证照」列表查看（后台可上传更换）+ 用户协议完整正文 -->
-<script src="assets/license.js"></script>
+<!-- 证照公示层：设置 →「资质证照」列表查看（后台可上传更换）+ 用户协议完整正文。
+     2026-11-27 起改按需：license.js 不在首屏，由 lazy.js 的入口代理守着 #spLic / #spAgr，
+     第一次点「资质证照」或「用户协议」时才下载；license.css 仍留首屏（样式随 bundle.css）。 -->
 <!-- 个人资料层：点「我的」昵称即可编辑（昵称/孩子年龄段/城市/介绍） -->
 <script src="assets/profile.js"></script>
 <!-- 美食答谢层：给帮忙的人送硬菜动画（9 道菜），收礼人打开满屏回放 -->
